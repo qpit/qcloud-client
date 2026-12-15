@@ -134,7 +134,7 @@ class QCloudClient:
             timeout (int): Maximum time to wait in seconds. Must be a positive integer.
             poll_interval (float): Initial time in seconds between status checks. Must be at least ``MIN_POLL_INTERVAL`` and no larger than ``max_poll_interval``. Default 2 seconds.
             max_poll_interval (float): Upper limit in seconds for the time between status checks. Default 30 seconds.
-            callback (Callable[[Job], None] | None): Optional function called with the latest :class:`Job` after each poll in which the job has not yet finished, for example to report progress.
+            callback (Callable[[Job], None] | None): Optional function called with the latest :class:`Job` after each poll, for example to report progress.
         """
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
             msg = "timeout must be a positive integer"
@@ -149,11 +149,11 @@ class QCloudClient:
         while True:
             started = time.monotonic()
             current = self.get(job)
+            now = time.monotonic()
+            if callback is not None:
+                callback(current)
             if current.finished:
                 return current
-            if callback:
-                callback(current)
-            now = time.monotonic()
             remaining = deadline - now
             if remaining <= 0:
                 msg = f"Job {current.job_id} did not finish within {timeout}s (status: {current.status})"
