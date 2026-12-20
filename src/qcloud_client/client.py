@@ -3,6 +3,7 @@ import time
 from collections.abc import Callable, Mapping
 from types import TracebackType
 from typing import Any, Self
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -46,11 +47,12 @@ class QCloudClient:
 
     Args:
         api_key (str | None): API key used to authenticate with the QCloud service. If ``None``, the ``QCLOUD_API_KEY`` environment variable is used.
+        base_url (str | None): Base URL for the QCloud service, for example a staging or development URL. If ``None``, the ``QCLOUD_BASE_URL`` environment variable is used if set, otherwise :data:`BASE_URL` from ``_core``. The service prefix is appended automatically.
         timeout (float): Timeout in seconds for HTTP requests. Default 30 seconds.
         headers (Mapping[str, str] | None): Optional extra HTTP headers.
     """
 
-    def __init__(self, api_key: str | None = None, *, timeout: float = DEFAULT_TIMEOUT, headers: Mapping[str, str] | None = None) -> None:
+    def __init__(self, api_key: str | None = None, *, base_url: str | None = None, timeout: float = DEFAULT_TIMEOUT, headers: Mapping[str, str] | None = None) -> None:
         if api_key is None:
             api_key = os.getenv("QCLOUD_API_KEY")
 
@@ -58,8 +60,22 @@ class QCloudClient:
             msg = "api_key must be a non-empty string (or set QCLOUD_API_KEY environment variable)"
             raise ValidationError(msg)
 
+        if base_url is None:
+            base_url = os.getenv("QCLOUD_BASE_URL") or BASE_URL
+
+        if not isinstance(base_url, str) or not base_url.strip():
+            msg = "base_url must be a non-empty string"
+            raise ValidationError(msg)
+
+        base_url = base_url.strip().rstrip("/")
+        parsed = urlsplit(base_url)
+
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            msg = "base_url must be a valid HTTP or HTTPS URL"
+            raise ValidationError(msg)
+
         self._http = httpx.Client(
-            base_url=BASE_URL + SERVICE_PREFIX,
+            base_url=base_url + SERVICE_PREFIX,
             headers=build_headers(api_key.strip(), headers),
             timeout=timeout,
         )
@@ -118,7 +134,7 @@ class QCloudClient:
             timeout (int): Maximum time to wait in seconds. Must be a positive integer.
             poll_interval (float): Initial time in seconds between status checks. Must be at least ``MIN_POLL_INTERVAL`` and no larger than ``max_poll_interval``. Default 2 seconds.
             max_poll_interval (float): Upper limit in seconds for the time between status checks. Default 30 seconds.
-            callback (Callable[[Job], None] | None): Optional function called with the latest :class:`Job` after each poll in which the job has not yet finished, for example to report progress.
+            callback (Callable[[Job], None] | None): Optional function called with the latest :class:`Job` after each poll, for example to report progress.
         """
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
             msg = "timeout must be a positive integer"
@@ -133,11 +149,11 @@ class QCloudClient:
         while True:
             started = time.monotonic()
             current = self.get(job)
+            now = time.monotonic()
+            if callback is not None:
+                callback(current)
             if current.finished:
                 return current
-            if callback:
-                callback(current)
-            now = time.monotonic()
             remaining = deadline - now
             if remaining <= 0:
                 msg = f"Job {current.job_id} did not finish within {timeout}s (status: {current.status})"
